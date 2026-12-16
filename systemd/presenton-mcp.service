@@ -1,6 +1,5 @@
 [Unit]
 Description=Presenton MCP server (port 8001)
-Documentation=https://github.com/presenton/presenton
 After=network.target presenton-fastapi.service
 PartOf=presenton.target
 Wants=presenton-fastapi.service

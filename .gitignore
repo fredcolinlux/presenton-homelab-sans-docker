@@ -27,3 +27,6 @@ node_modules/
 dist/
 build/
 *.log
+
+# Archive export-core fournie localement (non redistribuée)
+vendor/export-core/

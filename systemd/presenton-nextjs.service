@@ -1,6 +1,5 @@
 [Unit]
 Description=Presenton Next.js frontend standalone (port 3000)
-Documentation=https://github.com/presenton/presenton
 After=network.target presenton-fastapi.service
 PartOf=presenton.target
 Wants=presenton-fastapi.service

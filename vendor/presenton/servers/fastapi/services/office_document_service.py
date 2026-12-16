@@ -1,0 +1,221 @@
+import os
+import re
+import zipfile
+import zlib
+from pathlib import Path
+from xml.etree import ElementTree
+
+
+class OfficeDocumentError(Exception):
+    pass
+
+
+class _DamagedDocumentError(OfficeDocumentError):
+    pass
+
+
+_DOCX_EXTENSIONS = {".docx", ".docm"}
+_PPTX_EXTENSIONS = {".pptx", ".pptm"}
+_XLSX_EXTENSIONS = {".xlsx", ".xlsm"}
+_ODF_EXTENSIONS = {".odt", ".odp", ".ods"}
+_TEXT_EXTENSIONS = {".csv", ".tsv"}
+_UNSUPPORTED_LEGACY_EXTENSIONS = {".doc", ".ppt", ".xls", ".rtf"}
+_LEGACY_FORMAT_HINTS = {
+    ".doc": ("an old Word .doc file", ".docx"),
+    ".ppt": ("an old PowerPoint .ppt file", ".pptx"),
+    ".xls": ("an old Excel .xls file", ".xlsx"),
+    ".rtf": ("an RTF file", ".docx"),
+}
+_FILE_TYPE_LABELS = {
+    ".pdf": "PDF",
+    ".docx": "Word document",
+    ".docm": "Word document",
+    ".pptx": "PowerPoint presentation",
+    ".pptm": "PowerPoint presentation",
+    ".xlsx": "Excel spreadsheet",
+    ".xlsm": "Excel spreadsheet",
+    ".odt": "OpenDocument text file",
+    ".odp": "OpenDocument presentation",
+    ".ods": "OpenDocument spreadsheet",
+    ".jpg": "JPEG image",
+    ".jpeg": "JPEG image",
+    ".png": "PNG image",
+    ".gif": "GIF image",
+    ".bmp": "BMP image",
+    ".tif": "TIFF image",
+    ".tiff": "TIFF image",
+    ".webp": "WebP image",
+}
+# Errors that zipfile/ElementTree raise for archives that are damaged or are
+# not really OOXML/OpenDocument files. zipfile raises NotImplementedError for
+# corrupted version/compression headers.
+_DAMAGED_ARCHIVE_ERRORS = (
+    zipfile.BadZipFile,
+    zlib.error,
+    EOFError,
+    NotImplementedError,
+    ElementTree.ParseError,
+)
+
+
+def unreadable_document_message(file_path: str) -> str:
+    """User-facing message for an upload that is damaged or not the type its extension claims."""
+    extension = Path(file_path).suffix.lower()
+    label = _FILE_TYPE_LABELS.get(extension, f"{extension} file" if extension else "document")
+    return (
+        f"Couldn't read {os.path.basename(file_path)}: the file is damaged "
+        f"or isn't a valid {label}."
+    )
+
+
+def _natural_key(value: str) -> list[object]:
+    return [
+        int(part) if part.isdigit() else part.lower()
+        for part in re.split(r"(\d+)", value)
+    ]
+
+
+def _local_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _read_xml(archive: zipfile.ZipFile, member: str) -> ElementTree.Element:
+    try:
+        return ElementTree.fromstring(archive.read(member))
+    except KeyError as exc:
+        raise _DamagedDocumentError(f"Missing {member}") from exc
+
+
+def _text_nodes(root: ElementTree.Element) -> list[str]:
+    return [
+        value
+        for element in root.iter()
+        if _local_name(element.tag) == "t"
+        and (value := (element.text or "").strip())
+    ]
+
+
+def _extract_docx(archive: zipfile.ZipFile) -> str:
+    root = _read_xml(archive, "word/document.xml")
+    paragraphs: list[str] = []
+    for paragraph in root.iter():
+        if _local_name(paragraph.tag) != "p":
+            continue
+        text = " ".join(_text_nodes(paragraph))
+        if text:
+            paragraphs.append(text)
+    return "\n".join(paragraphs)
+
+
+def _extract_pptx(archive: zipfile.ZipFile) -> str:
+    slide_members = sorted(
+        (
+            name
+            for name in archive.namelist()
+            if re.fullmatch(r"ppt/slides/slide\d+\.xml", name)
+        ),
+        key=_natural_key,
+    )
+    slides = [" ".join(_text_nodes(_read_xml(archive, member))) for member in slide_members]
+    return "\n\n".join(slide for slide in slides if slide)
+
+
+def _extract_shared_strings(archive: zipfile.ZipFile) -> list[str]:
+    if "xl/sharedStrings.xml" not in archive.namelist():
+        return []
+    root = _read_xml(archive, "xl/sharedStrings.xml")
+    return [
+        " ".join(_text_nodes(item))
+        for item in root.iter()
+        if _local_name(item.tag) == "si"
+    ]
+
+
+def _extract_xlsx(archive: zipfile.ZipFile) -> str:
+    shared_strings = _extract_shared_strings(archive)
+    sheet_members = sorted(
+        (
+            name
+            for name in archive.namelist()
+            if re.fullmatch(r"xl/worksheets/sheet\d+\.xml", name)
+        ),
+        key=_natural_key,
+    )
+    sheets: list[str] = []
+    for member in sheet_members:
+        root = _read_xml(archive, member)
+        rows: list[str] = []
+        for row in root.iter():
+            if _local_name(row.tag) != "row":
+                continue
+            values: list[str] = []
+            for cell in row:
+                if _local_name(cell.tag) != "c":
+                    continue
+                cell_type = cell.attrib.get("t")
+                if cell_type == "inlineStr":
+                    value = " ".join(_text_nodes(cell))
+                else:
+                    raw_value = next(
+                        (
+                            (element.text or "").strip()
+                            for element in cell
+                            if _local_name(element.tag) == "v"
+                        ),
+                        "",
+                    )
+                    if cell_type == "s" and raw_value.isdigit():
+                        index = int(raw_value)
+                        value = (
+                            shared_strings[index]
+                            if index < len(shared_strings)
+                            else raw_value
+                        )
+                    else:
+                        value = raw_value
+                if value:
+                    values.append(value)
+            if values:
+                rows.append("\t".join(values))
+        if rows:
+            sheets.append("\n".join(rows))
+    return "\n\n".join(sheets)
+
+
+def _extract_odf(archive: zipfile.ZipFile) -> str:
+    root = _read_xml(archive, "content.xml")
+    values = [
+        " ".join(text.strip() for text in element.itertext() if text.strip())
+        for element in root.iter()
+        if _local_name(element.tag) in {"p", "h"}
+    ]
+    return "\n".join(value for value in values if value)
+
+
+def extract_office_document_text(file_path: str) -> str:
+    extension = Path(file_path).suffix.lower()
+    if extension in _TEXT_EXTENSIONS:
+        with open(file_path, "r", encoding="utf-8", errors="replace") as file:
+            return file.read()
+
+    if extension in _UNSUPPORTED_LEGACY_EXTENSIONS:
+        description, modern_extension = _LEGACY_FORMAT_HINTS[extension]
+        raise OfficeDocumentError(
+            f"{os.path.basename(file_path)} is {description}, which isn't supported. "
+            f"Save it as {modern_extension} (or PDF) and upload it again."
+        )
+
+    try:
+        with zipfile.ZipFile(file_path) as archive:
+            if extension in _DOCX_EXTENSIONS:
+                return _extract_docx(archive)
+            if extension in _PPTX_EXTENSIONS:
+                return _extract_pptx(archive)
+            if extension in _XLSX_EXTENSIONS:
+                return _extract_xlsx(archive)
+            if extension in _ODF_EXTENSIONS:
+                return _extract_odf(archive)
+    except (_DamagedDocumentError, *_DAMAGED_ARCHIVE_ERRORS) as exc:
+        raise OfficeDocumentError(unreadable_document_message(file_path)) from exc
+
+    raise OfficeDocumentError(f"Unsupported office document format: {extension}")
