@@ -79,15 +79,16 @@ need_root() {
 # Lance une commande sous l'utilisateur presenton (outil disponible meme quand aucun outil d'elevation n'est installe, cas de nombreux
 # conteneurs LXC). runuser vient du paquet util-linux, installé par défaut sur Debian.
 run_as_presenton() {
-  local ru
+  local ru workdir="/tmp"
+  [[ -d "${PRESENTON_ROOT}" ]] && workdir="${PRESENTON_ROOT}"
   ru="$(command -v runuser || true)"
   [[ -z "${ru}" && -x /usr/sbin/runuser ]] && ru=/usr/sbin/runuser
   if [[ -n "${ru}" ]]; then
-    "${ru}" -u "${PRESENTON_USER}" -- "$@"
+    ( cd "${workdir}" && "${ru}" -u "${PRESENTON_USER}" -- "$@" )
   else
     local cmd="" a
     for a in "$@"; do cmd+="$(printf '%q' "${a}") "; done
-    su -s /bin/bash - "${PRESENTON_USER}" -c "${cmd}"
+    ( cd "${workdir}" && su -s /bin/bash - "${PRESENTON_USER}" -c "${cmd}" )
   fi
 }
 
@@ -477,7 +478,12 @@ build_app() {
   find_export_archive
   local export_env=""
   if [[ -n "${EXPORT_ARCHIVE}" ]]; then
-    export_env="export EXPORT_CORE_ARCHIVE='$(readlink -f "${EXPORT_ARCHIVE}")';"
+    local cached_archive="${PRESENTON_CACHE}/presentation-export/${EXPORT_CORE_NAME}"
+    install -d -m 0755 -o "${PRESENTON_USER}" -g "${PRESENTON_USER}" "${PRESENTON_CACHE}/presentation-export"
+    if [[ "$(readlink -f "${EXPORT_ARCHIVE}")" != "$(readlink -f "${cached_archive}" 2>/dev/null || true)" ]]; then
+      install -m 0644 -o "${PRESENTON_USER}" -g "${PRESENTON_USER}" "${EXPORT_ARCHIVE}" "${cached_archive}"
+    fi
+    export_env="export EXPORT_CORE_ARCHIVE='${cached_archive}';"
     ok "export-core : archive locale ${EXPORT_ARCHIVE}"
   elif [[ "${ALLOW_EXPORT_DOWNLOAD}" -eq 1 ]]; then
     export_env="export HOMELAB_ALLOW_EXPORT_DOWNLOAD=1;"
@@ -524,7 +530,9 @@ EOF
     CYPRESS_INSTALL_BINARY=0 npm ci --no-fund --no-audit
     npm run build
   "
-  run_as_presenton bash "${SCRIPT_DIR}/scripts/assemble-nextjs-standalone.sh" "${PRESENTON_ROOT}"
+  install -d -m 0755 -o "${PRESENTON_USER}" -g "${PRESENTON_USER}" "${PRESENTON_ROOT}/scripts"
+  install -m 0755 -o "${PRESENTON_USER}" -g "${PRESENTON_USER}"     "${SCRIPT_DIR}/scripts/assemble-nextjs-standalone.sh" "${PRESENTON_ROOT}/scripts/assemble-nextjs-standalone.sh"
+  run_as_presenton bash "${PRESENTON_ROOT}/scripts/assemble-nextjs-standalone.sh" "${PRESENTON_ROOT}"
 }
 
 install_units() {
