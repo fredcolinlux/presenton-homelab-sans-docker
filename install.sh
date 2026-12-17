@@ -6,14 +6,14 @@
 # fourni dans vendor/presenton. L'installation ne clone donc rien.
 #
 # Usage (en root) :
-#   sudo ./install.sh                 menu
-#   sudo ./install.sh install         installer (pose des questions si terminal)
-#   sudo ./install.sh install --yes   installer sans question (valeurs par defaut / options)
-#   sudo ./install.sh update          mettre a jour le code depuis ce depot (garde donnees et config)
-#   sudo ./install.sh configure       rechanger les adresses (Ollama, ComfyUI, URL publique)
-#   sudo ./install.sh check           verifier l'installation et les connexions
-#   sudo ./install.sh backup          sauvegarder donnees + config
-#   sudo ./install.sh uninstall       desinstaller (garde les donnees, sauf --purge)
+#   ./install.sh                 menu
+#   ./install.sh install         installer (pose des questions si terminal)
+#   ./install.sh install --yes   installer sans question (valeurs par defaut / options)
+#   ./install.sh update          mettre a jour le code depuis ce depot (garde donnees et config)
+#   ./install.sh configure       rechanger les adresses (Ollama, ComfyUI, URL publique)
+#   ./install.sh check           verifier l'installation et les connexions
+#   ./install.sh backup          sauvegarder donnees + config
+#   ./install.sh uninstall       desinstaller (garde les donnees, sauf --purge)
 #
 # Options d'installation / configuration :
 #   --ollama-url URL        ex. http://IP_OLLAMA:11434  (ou http://127.0.0.1:11434)
@@ -73,7 +73,22 @@ die()  { echo "${C_RED}ERREUR :${C_OFF} $*" >&2; exit 1; }
 usage() { sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 need_root() {
-  [[ "${EUID}" -eq 0 ]] || die "à lancer en root : sudo ./install.sh $*"
+  [[ "${EUID}" -eq 0 ]] || die "à lancer en root (connecte-toi en root, par exemple avec « su - », puis : ./install.sh $*)"
+}
+
+# Lance une commande sous l'utilisateur presenton (outil disponible meme quand aucun outil d'elevation n'est installe, cas de nombreux
+# conteneurs LXC). runuser vient du paquet util-linux, installé par défaut sur Debian.
+run_as_presenton() {
+  local ru
+  ru="$(command -v runuser || true)"
+  [[ -z "${ru}" && -x /usr/sbin/runuser ]] && ru=/usr/sbin/runuser
+  if [[ -n "${ru}" ]]; then
+    "${ru}" -u "${PRESENTON_USER}" -- "$@"
+  else
+    local cmd="" a
+    for a in "$@"; do cmd+="$(printf '%q' "${a}") "; done
+    su -s /bin/bash - "${PRESENTON_USER}" -c "${cmd}"
+  fi
 }
 
 have_systemd() {
@@ -126,7 +141,7 @@ load_answers() {
 save_answers() {
   mkdir -p "${ENV_DIR}"
   cat > "${ANSWERS_FILE}" <<EOF
-# Réponses de l'installeur (sudo ./install.sh configure pour les changer)
+# Réponses de l'installeur (./install.sh configure pour les changer)
 OLLAMA_URL_CFG="${OLLAMA_URL_CFG}"
 OLLAMA_MODEL_CFG="${OLLAMA_MODEL_CFG}"
 COMFY_PRIMARY_CFG="${COMFY_PRIMARY_CFG}"
@@ -207,7 +222,7 @@ collect_answers() {
   if [[ "${IMAGES_CFG}" == "none" ]]; then
     echo "  Images          : désactivées"
   else
-    echo "  ComfyUI principal: ${COMFY_PRIMARY_CFG:-non renseigné (à faire plus tard : sudo ./install.sh configure)}"
+    echo "  ComfyUI principal: ${COMFY_PRIMARY_CFG:-non renseigné (à faire plus tard : ./install.sh configure)}"
     echo "  ComfyUI secours : ${COMFY_BACKUP_CFG:-aucun}"
   fi
   echo "  Adresse web     : ${PUBLIC_URL_CFG} (port ${PORT_CFG})"
@@ -296,7 +311,7 @@ write_comfy_proxy() {
     return 0
   fi
   {
-    echo "# Généré par install.sh — ne pas modifier à la main (sudo ./install.sh configure)"
+    echo "# Généré par install.sh — ne pas modifier à la main (./install.sh configure)"
     echo "# Presenton -> 127.0.0.1:8188 -> PC principal ; le PC de secours ne sert que si le principal est éteint."
     echo "# Pas de répartition de charge : Presenton relit /history et /view sur le PC qui a généré l'image."
     echo "upstream comfyui_presenton {"
@@ -450,10 +465,10 @@ ${C_RED}ERREUR :${C_OFF} le module d'export @presenton/export-core ${EXPORT_CORE
   Ce dépôt ne l'embarque pas, car il n'indique aucune licence de redistribution.
   Deux solutions :
     1. Récupère le fichier ${EXPORT_CORE_NAME}
-       et relance avec :  sudo ./install.sh install --export-core-archive /chemin/${EXPORT_CORE_NAME}
+       et relance avec :  ./install.sh install --export-core-archive /chemin/${EXPORT_CORE_NAME}
        (ou copie-le dans vendor/export-core/ du dépôt)
     2. Ou autorise son téléchargement unique pendant l'installation :
-       sudo ./install.sh install --allow-export-download
+       ./install.sh install --allow-export-download
 EOF
   exit 1
 }
@@ -475,16 +490,16 @@ ${C_RED}ERREUR :${C_OFF} le module d'export @presenton/export-core ${EXPORT_CORE
   Ce dépôt ne l'embarque pas, car il n'indique aucune licence de redistribution.
   Deux solutions :
     1. Récupère le fichier ${EXPORT_CORE_NAME}
-       et relance avec :  sudo ./install.sh install --export-core-archive /chemin/${EXPORT_CORE_NAME}
+       et relance avec :  ./install.sh install --export-core-archive /chemin/${EXPORT_CORE_NAME}
        (ou copie-le dans vendor/export-core/ du dépôt)
     2. Ou autorise son téléchargement unique pendant l'installation :
-       sudo ./install.sh install --allow-export-download
+       ./install.sh install --allow-export-download
 EOF
     exit 1
   fi
 
   say "Backend Python 3.11"
-  sudo -u "${PRESENTON_USER}" -H bash -c "
+  run_as_presenton bash -c "
     set -euo pipefail
     cd '${PRESENTON_ROOT}/servers/fastapi'
     uv python install 3.11
@@ -497,7 +512,7 @@ EOF
   "
 
   say "Frontend Next.js et module d'export (plusieurs minutes)"
-  sudo -u "${PRESENTON_USER}" -H bash -c "
+  run_as_presenton bash -c "
     set -euo pipefail
     ${export_env}
     cd '${PRESENTON_ROOT}'
@@ -509,7 +524,7 @@ EOF
     CYPRESS_INSTALL_BINARY=0 npm ci --no-fund --no-audit
     npm run build
   "
-  sudo -u "${PRESENTON_USER}" -H bash "${SCRIPT_DIR}/scripts/assemble-nextjs-standalone.sh" "${PRESENTON_ROOT}"
+  run_as_presenton bash "${SCRIPT_DIR}/scripts/assemble-nextjs-standalone.sh" "${PRESENTON_ROOT}"
 }
 
 install_units() {
@@ -605,11 +620,11 @@ final_message() {
   echo "Ouvre ${PUBLIC_URL_CFG} dans ton navigateur et crée le compte administrateur."
   echo
   echo "Commandes utiles :"
-  echo "  sudo ./install.sh check        vérifier"
-  echo "  sudo ./install.sh configure    changer les adresses Ollama / ComfyUI"
-  echo "  sudo ./install.sh update       mettre à jour (après un git pull du dépôt)"
-  echo "  sudo ./install.sh backup       sauvegarder"
-  echo "  sudo ./install.sh uninstall    désinstaller"
+  echo "  ./install.sh check        vérifier"
+  echo "  ./install.sh configure    changer les adresses Ollama / ComfyUI"
+  echo "  ./install.sh update       mettre à jour (après un git pull du dépôt)"
+  echo "  ./install.sh backup       sauvegarder"
+  echo "  ./install.sh uninstall    désinstaller"
   echo "  journalctl -u presenton-fastapi -u presenton-nextjs -u presenton-mcp -f"
   if [[ "${IMAGES_CFG}" != "none" ]]; then
     echo
@@ -645,7 +660,7 @@ do_install() {
 
 do_update() {
   need_root update
-  [[ -f "${ENV_FILE}" ]] || die "Presenton n'est pas installé (pas de ${ENV_FILE}). Lance : sudo ./install.sh install"
+  [[ -f "${ENV_FILE}" ]] || die "Presenton n'est pas installé (pas de ${ENV_FILE}). Lance : ./install.sh install"
   load_answers
   require_export_source
   do_backup
@@ -664,7 +679,7 @@ do_update() {
 
 do_configure() {
   need_root configure
-  [[ -f "${ENV_FILE}" ]] || die "Presenton n'est pas installé. Lance : sudo ./install.sh install"
+  [[ -f "${ENV_FILE}" ]] || die "Presenton n'est pas installé. Lance : ./install.sh install"
   id "${PRESENTON_USER}" >/dev/null 2>&1 || die "utilisateur ${PRESENTON_USER} absent."
   collect_answers
   write_config

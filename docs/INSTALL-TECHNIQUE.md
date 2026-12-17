@@ -36,15 +36,15 @@ Les trois services Presenton sont regroupés sous `presenton.target`.
 ## 3. Commandes de l’installeur
 
 ```bash
-sudo ./install.sh                 # menu
-sudo ./install.sh install         # installation, questions si terminal
-sudo ./install.sh install --yes   # sans questions
-sudo ./install.sh update          # sauvegarde, remplace le code, recompile
-sudo ./install.sh configure       # change Ollama, modèle, ComfyUI, URL publique, port
-sudo ./install.sh check           # vérifie fichiers, services, connexions
-sudo ./install.sh backup          # archive données + configuration
-sudo ./install.sh uninstall       # retire services, code, nginx ; garde les données
-sudo ./install.sh uninstall --purge
+./install.sh                 # menu
+./install.sh install         # installation, questions si terminal
+./install.sh install --yes   # sans questions
+./install.sh update          # sauvegarde, remplace le code, recompile
+./install.sh configure       # change Ollama, modèle, ComfyUI, URL publique, port
+./install.sh check           # vérifie fichiers, services, connexions
+./install.sh backup          # archive données + configuration
+./install.sh uninstall       # retire services, code, nginx ; garde les données
+./install.sh uninstall --purge
 ```
 
 Options : `--ollama-url`, `--ollama-model`, `--comfy-primary`, `--comfy-backup`, `--no-images`, `--public-url`, `--port`, `--export-core-archive`, `--allow-export-download`, `--no-start`, `--yes`.
@@ -88,9 +88,35 @@ Règles pour `OLLAMA_URL` : pas de slash final, pas de suffixe `/api`, pas de pa
 
 `configure` ne modifie que ces réglages réseau et garde le reste du fichier. Une copie `.bak-DATE` est créée avant chaque modification.
 
-Après une modification manuelle : `sudo systemctl restart presenton.target`.
+Après une modification manuelle : `systemctl restart presenton.target`.
 
 ## 6. ComfyUI
+
+Toutes les commandes de ce guide se lancent **en root**.
+
+### Installeur Windows
+
+`comfyui/install-comfyui-windows.bat` (double-clic) demande l'élévation administrateur puis lance `comfyui/install-comfyui-windows.ps1` avec `-ExecutionPolicy Bypass`. Le `.ps1` est en UTF-8 avec BOM et fins de ligne CRLF, pour Windows PowerShell 5.1.
+
+Ce qu'il fait :
+
+1. Vérifie les droits administrateur et se relance en administrateur si besoin.
+2. Détecte le GPU avec `nvidia-smi` (nom, mémoire, pilote).
+3. Vérifie Git (installation proposée via `winget` s'il manque) et installe `uv` (script officiel Astral, sinon `winget`).
+4. Installe Python 3.12 avec `uv` et crée `.venv` dans le dossier d'installation, sans utiliser le Python du système.
+5. Clone `https://github.com/comfyanonymous/ComfyUI.git` (ou `git pull --ff-only` s'il existe déjà).
+6. Installe `torch==2.9.1`, `torchvision==0.24.1`, `torchaudio==2.9.1` depuis `https://download.pytorch.org/whl/cu128`. Ces roues Windows pour Python 3.12 existent sur cet index, et CUDA 12.8 prend en charge Ampere (sm_86, RTX 30xx) et Blackwell (sm_120, RTX 50xx). Puis `requirements.txt` de ComfyUI, puis réinstallation de PyTorch cu128 au cas où une dépendance l'aurait remplacé. Affiche la version, la disponibilité CUDA et la liste des architectures.
+7. Télécharge `sd_xl_turbo_1.0_fp16.safetensors` depuis Hugging Face dans `models\checkpoints\` avec `curl.exe` (reprise `-C -`, ignoré si déjà présent, refusé si moins de 6 Go).
+8. Génère `run-comfyui-lan.bat` et `run-comfyui-lan-debug.bat`, qui lancent `main.py --listen 0.0.0.0 --port <port>` avec le Python du `.venv`.
+9. Crée la règle de pare-feu entrante TCP sur le port choisi, limitée à l'IP du serveur Presenton si elle est donnée, sinon au sous-réseau local calculé (avec avertissement).
+10. Propose une tâche planifiée « ComfyUI Presenton » au démarrage de Windows (compte SYSTEM) ou à l'ouverture de session.
+11. Lance ComfyUI, attend `http://127.0.0.1:<port>/system_stats`, et affiche les adresses IPv4 du PC.
+
+Paramètres : `-InstallDir`, `-PresentonIP`, `-Port`, `-SkipModel`, `-SkipAutostart`, `-Autostart startup|logon`, `-Update`, `-Uninstall`, `-Yes` (aucune question).
+
+`-Update` fait `git pull`, réinstalle PyTorch et les dépendances, et garde la tâche planifiée existante. `-Uninstall` supprime la tâche planifiée et les règles de pare-feu, puis demande confirmation avant de supprimer le dossier. Les choix sont mémorisés dans `<InstallDir>\.comfyui-presenton-install.json`. Journal : `%TEMP%\comfyui-presenton-install.log`.
+
+### Installation manuelle (version portable)
 
 Les scripts Windows sont dans `comfyui/` : `run-comfyui-lan.bat`, `run-comfyui-lan-debug.bat`, `install-firewall-lan.ps1`, `install-autostart-task.ps1`. Le workflow est `comfyui/sdxl-turbo-api-workflow.json`.
 
@@ -105,14 +131,14 @@ upstream comfyui_presenton {
 
 Pourquoi actif/passif et pas de répartition : Presenton n’a qu’une seule `COMFYUI_URL` et enchaîne `POST /prompt`, `GET /history/{id}` puis `GET /view` sur la même instance. L’historique et les images sont locaux à chaque ComfyUI ; une répartition enverrait `/history` vers l’autre PC.
 
-Pour changer les IP : `sudo ./install.sh configure --comfy-primary IP_5070TI --comfy-backup IP_3070TI`.
+Pour changer les IP : `./install.sh configure --comfy-primary IP_5070TI --comfy-backup IP_3070TI`.
 
 ## 7. Mises à jour
 
 ```bash
 cd presenton-homelab-sans-docker
-sudo git pull
-sudo ./install.sh update
+git pull
+./install.sh update
 ```
 
 La version 0.9.13 refuse au démarrage les anciens schémas de base qu’elle ne reconnaît pas : la sauvegarde automatique faite par `update` permet de revenir en arrière.
@@ -120,9 +146,9 @@ La version 0.9.13 refuse au démarrage les anciens schémas de base qu’elle ne
 Restaurer une sauvegarde :
 
 ```bash
-sudo systemctl stop presenton.target
-sudo tar -C / -xzf /var/backups/presenton/presenton-AAAAMMJJ-HHMMSS.tar.gz
-sudo systemctl start presenton.target
+systemctl stop presenton.target
+tar -C / -xzf /var/backups/presenton/presenton-AAAAMMJJ-HHMMSS.tar.gz
+systemctl start presenton.target
 ```
 
 ## 8. Compte administrateur

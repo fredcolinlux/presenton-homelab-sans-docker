@@ -66,7 +66,7 @@ Tu n’es pas obligé d’avoir les deux PC Windows pour commencer.
 | Mot | Ce que ça veut dire |
 | --- | --- |
 | **Terminal** | Une fenêtre où tu tapes des **commandes**, au lieu de cliquer. Sur Debian, tu peux l’ouvrir depuis le menu, ou te connecter à distance avec SSH (PuTTY sous Windows). |
-| **sudo** | « Fais cette commande en administrateur ». L’installeur en a besoin. |
+| **root** | Le compte administrateur de Debian. Dans un conteneur LXC Proxmox, tu es souvent déjà `root` (l’invite se termine par `#`). Sinon, tape `su -` et donne le mot de passe root. Il n’y a rien d’autre à installer pour avoir les droits administrateur. |
 | **Adresse IP** | Le « numéro de rue » d’un ordinateur sur le réseau, par exemple `192.168.1.10`. Dans ce tutoriel, les mots en majuscules comme `IP_OLLAMA` sont des **placeholders** : tu les remplaces par ta vraie valeur. |
 | **Port** | Comme le numéro d’appartement à cette adresse. Presenton écoute sur le port **5001**, Ollama sur **11434**, ComfyUI sur **8188**. |
 | **127.0.0.1** | Aussi appelé *localhost* : « cette machine-ci ». |
@@ -79,7 +79,7 @@ Tu n’es pas obligé d’avoir les deux PC Windows pour commencer.
 
 ## 3. Ce dont tu as besoin
 
-- Un serveur ou un conteneur sous **Debian 13** (Trixie), architecture amd64, avec `sudo`.
+- Un serveur ou un conteneur sous **Debian 13** (Trixie), architecture amd64. Toutes les commandes de ce tutoriel se lancent en **root**.
 - Une connexion Internet **pendant** l’installation (paquets Debian, Node.js, Python, bibliothèques). Prévois environ **6 Go** d’espace disque libre.
 - Environ **4 Go de RAM** pour Presenton tout seul, **8 Go ou plus** si Ollama tourne sur la même machine.
 - Un peu de temps : compte **20 à 40 minutes**, surtout pour la compilation de l’interface.
@@ -108,10 +108,10 @@ Optionnel, mais recommandé :
 Sur la machine Debian 13, ouvre un terminal :
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y git
+apt-get update
+apt-get install -y git
 cd /root
-sudo git clone https://github.com/fredcolinlux/presenton-homelab-sans-docker.git
+git clone https://github.com/fredcolinlux/presenton-homelab-sans-docker.git
 cd presenton-homelab-sans-docker
 ls
 ```
@@ -127,7 +127,7 @@ ls
 ### La façon simple : répondre aux questions
 
 ```bash
-sudo ./install.sh install
+./install.sh install
 ```
 
 L’installeur te pose quelques questions. Appuie sur **Entrée** pour garder la valeur entre crochets :
@@ -144,7 +144,7 @@ Puis il affiche un résumé et demande confirmation.
 ### La façon rapide : sans questions
 
 ```bash
-sudo ./install.sh install --yes \
+./install.sh install --yes \
   --ollama-url http://IP_OLLAMA:11434 \
   --ollama-model qwen3.5:9b \
   --comfy-primary IP_5070TI \
@@ -167,14 +167,14 @@ Sans PC d’images, remplace les options `--comfy-*` par `--no-images`. Si tu as
 8. Si tu as donné l’IP du PC principal, crée le proxy ComfyUI local `127.0.0.1:8188` (principal, puis secours).
 9. Démarre tout et lance une vérification.
 
-À la fin, il garde une copie de lui-même dans `/opt/presenton-scripts/homelab`, pour que tu puisses lancer `sudo /opt/presenton-scripts/homelab/install.sh check` même si tu as supprimé le dossier du dépôt.
+À la fin, il garde une copie de lui-même dans `/opt/presenton-scripts/homelab`, pour que tu puisses lancer `/opt/presenton-scripts/homelab/install.sh check` même si tu as supprimé le dossier du dépôt.
 
 ---
 
 ## Étape 3 — Vérifier
 
 ```bash
-sudo ./install.sh check
+./install.sh check
 ```
 
 **Tu dois voir :** des lignes `[OK]` pour les fichiers, les services `presenton-fastapi`, `presenton-nextjs`, `presenton-mcp` et `nginx`, l’interface sur le port 5001, et Ollama.
@@ -197,7 +197,32 @@ L’idée : les PC Windows font tourner ComfyUI sur le port 8188. Sur le serveur
 
 Le modèle utilisé est **SDXL Turbo** : rapide, et il tient dans les 8 Go de VRAM d’une 3070 Ti.
 
-### Sur chaque PC Windows 11
+### Sur chaque PC Windows 11 : la façon simple (installeur)
+
+Le dossier `comfyui/` contient un installeur Windows qui fait tout à ta place : il installe Git (si besoin), `uv`, un Python 3.12 réservé à ComfyUI (même si ton PC a Python 3.14), ComfyUI, PyTorch pour cartes NVIDIA (RTX 30xx et RTX 50xx), le modèle SDXL Turbo, le pare-feu et le démarrage automatique.
+
+1. Installe un **pilote NVIDIA récent** (série 580 ou plus pour une RTX 5070 Ti).
+2. Copie le dossier `comfyui/` du dépôt sur le PC Windows.
+3. Double-clique sur **`install-comfyui-windows.bat`** et accepte la demande de droits administrateur.
+4. Réponds aux questions (Entrée = valeur proposée) :
+   - dossier d'installation (par défaut `C:\AI\ComfyUI`) ;
+   - port (par défaut `8188`) ;
+   - **IP du serveur Presenton** : donne-la pour que le pare-feu n'autorise que ce serveur. Si tu laisses vide, tout le réseau local est autorisé (un avertissement s'affiche).
+5. Attends la fin. Le modèle fait environ 6,9 Go, donc le téléchargement peut être long.
+
+**Tu dois voir :** `ComfyUI répond sur http://127.0.0.1:8188/system_stats`, puis **l'adresse IPv4 de ce PC**. Note-la : c'est `IP_5070TI` ou `IP_3070TI`.
+
+Autres commandes, dans un terminal ouvert dans le dossier `comfyui/` :
+
+```powershell
+.\install-comfyui-windows.bat -Update
+.\install-comfyui-windows.bat -Uninstall
+.\install-comfyui-windows.bat -InstallDir D:\IA\ComfyUI -PresentonIP IP_PRESENTON -SkipAutostart
+```
+
+### Sur chaque PC Windows 11 : la façon manuelle (version portable)
+
+Si tu préfères la version portable de ComfyUI :
 
 1. Installe un **pilote NVIDIA récent** (série 580 ou plus pour une RTX 5070 Ti).
 2. Télécharge le **portable NVIDIA** depuis les [releases ComfyUI](https://github.com/comfyanonymous/ComfyUI/releases) (fichier du style `ComfyUI_windows_portable_nvidia…`). Extrais-le, par exemple dans `C:\AI\ComfyUI_windows_portable`.
@@ -232,7 +257,7 @@ Start-ScheduledTask -TaskName "ComfyUI Presenton"
 Si tu n’avais pas donné les IP pendant l’installation, fais-le maintenant :
 
 ```bash
-sudo ./install.sh configure --comfy-primary IP_5070TI --comfy-backup IP_3070TI
+./install.sh configure --comfy-primary IP_5070TI --comfy-backup IP_3070TI
 ```
 
 Puis teste :
@@ -273,27 +298,27 @@ Nouveautés de la version 0.9.13 : interface aussi en allemand et en arabe, rech
 
 ```bash
 # Vérifier l'installation
-sudo ./install.sh check
+./install.sh check
 
 # Changer l'adresse d'Ollama, du modèle ou des PC ComfyUI
-sudo ./install.sh configure
+./install.sh configure
 
 # Sauvegarder les données et la configuration (dans /var/backups/presenton)
-sudo ./install.sh backup
+./install.sh backup
 
 # Mettre à jour avec une nouvelle version de ce dépôt
-sudo git pull
-sudo ./install.sh update
+git pull
+./install.sh update
 
 # Désinstaller (garde tes présentations)
-sudo ./install.sh uninstall
+./install.sh uninstall
 # Désinstaller et tout effacer (données, configuration)
-sudo ./install.sh uninstall --purge
+./install.sh uninstall --purge
 
 # État et logs
-sudo systemctl status presenton.target presenton-fastapi presenton-nextjs presenton-mcp nginx
-sudo journalctl -u presenton-fastapi -u presenton-nextjs -u presenton-mcp -f
-sudo systemctl restart presenton.target
+systemctl status presenton.target presenton-fastapi presenton-nextjs presenton-mcp nginx
+journalctl -u presenton-fastapi -u presenton-nextjs -u presenton-mcp -f
+systemctl restart presenton.target
 ```
 
 `update` fait d’abord une sauvegarde, remplace le code par celui du dépôt, recompile, et garde ta configuration et tes présentations.
@@ -304,18 +329,18 @@ sudo systemctl restart presenton.target
 
 | Tu vois… | Quoi vérifier |
 | --- | --- |
-| `Permission denied` ou le script refuse de démarrer | Lance-le avec `sudo`, depuis le dossier du dépôt. |
+| `Permission denied` ou le script refuse de démarrer | Lance-le en **root**, depuis le dossier du dépôt. |
 | `le module d'export ... n'est pas fourni` | Ajoute `--export-core-archive FICHIER` ou `--allow-export-download` (voir partie 3). |
 | `vendor/presenton introuvable` | Le dépôt n’est pas complet : refais le `git clone` (pas un simple téléchargement partiel). |
 | `requires-python >=3.11,<3.12` | Il faut Python 3.11 via `uv` (l’installeur s’en charge). |
-| Erreur pendant le build de l’interface | Il faut Node 22. Relance `sudo ./install.sh install`. |
-| `nginx -t` échoue / port déjà utilisé | Un autre site écoute sur 5001 : `sudo ./install.sh configure --port 5002`. |
-| Les services sont `failed` | `sudo journalctl -u presenton-fastapi -u presenton-nextjs -u presenton-mcp -e` |
-| La page ne s’affiche pas depuis un autre PC | `sudo ss -lptn \| grep 5001`, le pare-feu, et `PRESENTON_PUBLIC_URL`. |
+| Erreur pendant le build de l’interface | Il faut Node 22. Relance `./install.sh install`. |
+| `nginx -t` échoue / port déjà utilisé | Un autre site écoute sur 5001 : `./install.sh configure --port 5002`. |
+| Les services sont `failed` | `journalctl -u presenton-fastapi -u presenton-nextjs -u presenton-mcp -e` |
+| La page ne s’affiche pas depuis un autre PC | `ss -lptn \| grep 5001`, le pare-feu, et `PRESENTON_PUBLIC_URL`. |
 | Ollama ne répond pas | Mauvaise IP, Ollama éteint, pare-feu. Teste `curl http://IP_OLLAMA:11434/api/tags`. Pas de slash final dans l’adresse. |
 | Le texte échoue | Le modèle n’est pas téléchargé (`ollama pull qwen3.5:9b`). |
 | Images en échec | ComfyUI pas lancé avec `--listen 0.0.0.0`, pare-feu Windows, IP changée, ou checkpoint absent. |
-| Le proxy local `127.0.0.1:8188` ne répond pas | Les IP ComfyUI n’ont pas été données : `sudo ./install.sh configure --comfy-primary IP_5070TI`. |
+| Le proxy local `127.0.0.1:8188` ne répond pas | Les IP ComfyUI n’ont pas été données : `./install.sh configure --comfy-primary IP_5070TI`. |
 | Export PDF / PPTX qui plante | Chromium et polices installés ? `PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium` ? Assez de RAM ? |
 | Mot de passe oublié | Mets `RESET_AUTH=true` dans `/etc/presenton/presenton.env`, redémarre, puis remets `false`. |
 
