@@ -421,6 +421,17 @@ create_user_and_dirs() {
     "${PRESENTON_DATA}/tmp" \
     "${PRESENTON_CACHE}/"{huggingface,fastembed,fastembed-icons} \
     "${ENV_DIR}" /opt/presenton-scripts
+  fix_data_permissions
+}
+
+fix_data_permissions() {
+  # Sur Debian 13, useradd crée le home en 0700 (HOME_MODE 0700 dans /etc/login.defs),
+  # ce qui bloque nginx (www-data) en 403 sur /app_data/templates, /images, /exports, etc.
+  chmod 0755 "${PRESENTON_DATA}" "${PRESENTON_DATA}/app_data"
+  local d
+  for d in exports images uploads fonts templates pptx-to-html pptx-to-json; do
+    [[ -d "${PRESENTON_DATA}/app_data/${d}" ]] && chmod 0755 "${PRESENTON_DATA}/app_data/${d}"
+  done
 }
 
 copy_source() {
@@ -609,6 +620,9 @@ do_check() {
     done
   fi
   check_url "Interface (nginx)" "http://127.0.0.1:${PORT_CFG}/"
+  if [[ -f "${PRESENTON_DATA}/app_data/templates/momentum/static/thumbnail.png" ]]; then
+    check_url "Miniatures templates (nginx)" "http://127.0.0.1:${PORT_CFG}/app_data/templates/momentum/static/thumbnail.png"
+  fi
   check_url "Backend" "http://127.0.0.1:8000/api/v1/auth/status"
   if [[ -f "${ENV_FILE}" ]]; then
     local ollama; ollama="$(grep -E '^OLLAMA_URL=' "${ENV_FILE}" | cut -d= -f2- || true)"
@@ -690,6 +704,7 @@ do_configure() {
   [[ -f "${ENV_FILE}" ]] || die "Presenton n'est pas installé. Lance : ./install.sh install"
   id "${PRESENTON_USER}" >/dev/null 2>&1 || die "utilisateur ${PRESENTON_USER} absent."
   collect_answers
+  fix_data_permissions
   write_config
   write_nginx_site
   svc restart presenton.target || true
